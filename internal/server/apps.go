@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	core "github.com/abjelosevic88/pocket-homelab-core/sdk"
 	"github.com/abjelosevic88/pocket-homelab-game-builder/internal/gamedoc"
 	"github.com/abjelosevic88/pocket-homelab-game-builder/internal/store"
 )
@@ -157,32 +158,30 @@ func (s *Server) handlePhotosList(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	body := map[string]any{"type": "IMAGE", "size": 60, "order": "desc"}
-	p := "/api/v1/immich/search/metadata"
+	// Pocket Photos' library contract (photos/v1, sdk/photos.go)
+	query := core.PhotoQuery{Kind: "image", Limit: 60}
 	if q := strings.TrimSpace(r.URL.Query().Get("q")); q != "" {
-		body = map[string]any{"type": "IMAGE", "size": 60, "query": q}
-		p = "/api/v1/immich/search/smart"
+		query.Text, query.Match = q, "smart"
 	}
 	if al := r.URL.Query().Get("album"); al != "" && reUUID.MatchString(al) {
-		body["albumIds"] = []string{al}
+		query.AlbumID = al
 	}
-	var res map[string]any
-	if err := sib.client.Do(ctx, http.MethodPost, p, nil, body, &res); err != nil {
+	var res core.PhotoPage
+	if err := sib.client.Do(ctx, http.MethodPost, core.PhotosSearchPath, nil, query, &res); err != nil {
 		s.appFail(w, appPhotos, err)
 		return
 	}
 	out := []map[string]any{}
-	for _, it := range rows(obj(res, "assets"), "items") {
-		id := str(it, "id")
-		if !reUUID.MatchString(id) {
+	for _, it := range res.Items {
+		if !reUUID.MatchString(it.ID) {
 			continue
 		}
-		out = append(out, map[string]any{"id": id, "name": str(it, "originalFileName"), "date": day10(it["fileCreatedAt"]), "thumb": "/api/v1/apps/photos/" + id + "/thumb"})
+		out = append(out, map[string]any{"id": it.ID, "name": it.Name, "date": day10(it.TakenAt), "thumb": "/api/v1/apps/photos/" + it.ID + "/thumb"})
 	}
 	albums := []map[string]any{}
-	if v, err := getJSONFrom(ctx, sib, "/api/v1/immich/albums", nil); err == nil {
+	if v, err := getJSONFrom(ctx, sib, core.PhotosAlbumsPath, nil); err == nil {
 		for _, al := range rows(v) {
-			albums = append(albums, map[string]any{"id": str(al, "id"), "name": str(al, "albumName"), "count": num(al, "assetCount")})
+			albums = append(albums, map[string]any{"id": str(al, "id"), "name": str(al, "name"), "count": num(al, "count")})
 		}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"photos": out, "albums": albums, "open_url": linkTo(sib, "/")})
@@ -194,7 +193,7 @@ func (s *Server) handlePhotoThumb(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "bad id")
 		return
 	}
-	s.proxyBytes(w, r, appPhotos, scopePhotosRead, "/api/v1/immich/assets/"+id+"/thumbnail", url.Values{"size": {"thumbnail"}})
+	s.proxyBytes(w, r, appPhotos, scopePhotosRead, core.PhotoThumbnailPath(id, "thumbnail"), nil)
 }
 
 func (s *Server) handlePhotosImport(w http.ResponseWriter, r *http.Request) {
@@ -207,7 +206,7 @@ func (s *Server) handlePhotosImport(w http.ResponseWriter, r *http.Request) {
 		if !reUUID.MatchString(id) {
 			return nil, "", "", &userErr{"bad photo id"}
 		}
-		b, _, err := sib.client.Bytes(r.Context(), "/api/v1/immich/assets/"+id+"/thumbnail", url.Values{"size": {"preview"}}, 16<<20)
+		b, _, err := sib.client.Bytes(r.Context(), core.PhotoThumbnailPath(id, "preview"), nil, 16<<20)
 		return b, "Photo", "image", err
 	}, "image", "photos")
 }
