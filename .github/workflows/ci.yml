@@ -1,7 +1,7 @@
 name: CI
 on:
   push:
-    branches: [main, assignef, labeled]
+    branches: [main, assigned, labeled]
   pull_request:
 jobs:
   test:
